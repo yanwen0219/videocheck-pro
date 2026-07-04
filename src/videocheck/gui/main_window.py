@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QLabel, QFileDialog, QMessageBox, QGroupBox,
+    QPushButton, QLabel, QFileDialog, QMessageBox, QGroupBox, QComboBox, QLineEdit, QComboBox, QLineEdit,
     QSplitter, QApplication
 )
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
@@ -32,7 +32,7 @@ from ..analyzers import (
     OpticalFlowAnalyzer, TamperAnalyzer, AIDetectionAnalyzer,
     FaceAnalysisAnalyzer, AudioAnalyzer, RiskEngine
 )
-from ..report.pdf_generator import PDFReportGenerator
+from ..report.fpdf_report import FPDFReportGenerator
 
 
 logger = logging.getLogger("VideoCheck")
@@ -120,6 +120,19 @@ class MainWindow(QMainWindow):
         self.progress_panel = ProgressPanel()
         main_layout.addWidget(self.progress_panel)
 
+
+        # 自定义结论
+        verdict_group = QGroupBox("自定义鉴定结论")
+        verdict_layout = QVBoxLayout(verdict_group)
+        verdict_layout.addWidget(QLabel("根据分析结果，输入您的鉴定意见："))
+        self.verdict_combo = QComboBox()
+        self.verdict_combo.addItems(["请选择", "已篡改", "未篡改", "无法判断", "需进一步分析"])
+        verdict_layout.addWidget(self.verdict_combo)
+        verdict_layout.addWidget(QLabel("备注说明："))
+        self.verdict_notes = QLineEdit()
+        self.verdict_notes.setPlaceholderText("输入补充说明...")
+        verdict_layout.addWidget(self.verdict_notes)
+        main_layout.addWidget(verdict_group)
         # 日志面板
         log_group = QGroupBox("实时日志")
         log_layout = QVBoxLayout(log_group)
@@ -181,12 +194,18 @@ class MainWindow(QMainWindow):
         logger.info(f"加载视频: {file_path}")
         self.progress_panel.reset()
         self.log_panel.clear_log()
+        # Enable verdict group after analysis
+        self.verdict_combo.setEnabled(True)
+        self.verdict_notes.setEnabled(True)
+
 
     def _start_analysis(self):
         if not self.current_video:
             return
 
         self.analyze_btn.setEnabled(False)
+        self.verdict_combo.setEnabled(False)
+        self.verdict_notes.setEnabled(False)
         self.select_btn.setEnabled(False)
         self.open_report_btn.setEnabled(False)
         self.progress_panel.update_progress(0, "正在初始化分析...", "")
@@ -247,6 +266,8 @@ class MainWindow(QMainWindow):
             "video_path": video_path,
             "software_version": "VideoCheck Pro V3.1.2",
             **risk_result,
+            "custom_verdict": self.verdict_combo.currentText(),
+            "custom_notes": self.verdict_notes.text(),
             "modules": {
                 name: res.to_dict()
                 for name, res in results.items()
@@ -283,7 +304,7 @@ class MainWindow(QMainWindow):
             pdf_dir.mkdir(parents=True, exist_ok=True)
             pdf_path = str(pdf_dir / f"鉴定报告_{Path(video_path).stem}.pdf")
 
-            generator = PDFReportGenerator(video_path, pdf_path, full_result)
+            generator = FPDFReportGenerator(video_path, pdf_path, full_result)
             generator.generate()
             self.analysis_results["pdf_path"] = pdf_path
             logger.info(f"PDF 已生成: {pdf_path}")

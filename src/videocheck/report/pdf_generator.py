@@ -24,25 +24,21 @@ from reportlab.graphics.shapes import Drawing, Rect, String, Line
 from reportlab.graphics import renderPDF
 
 # 尝试注册中文字体
-_FONT_NAME = "Helvetica"
-_FONT_BOLD = "Helvetica-Bold"
+_FONT_NAME = "STSong-Light"
+_FONT_BOLD = "STSong-Light"
 
-for font_name, font_path in [
-    ("SimSun", "C:/Windows/Fonts/simsun.ttc"),
-    ("SimHei", "C:/Windows/Fonts/simhei.ttf"),
-    ("MicrosoftYaHei", "C:/Windows/Fonts/msyh.ttc"),
-]:
-    if Path(font_path).exists():
-        try:
-            if font_path.endswith(".ttc"):
-                pdfmetrics.registerFont(TTFont(font_name, font_path, 0))
-            else:
-                pdfmetrics.registerFont(TTFont(font_name, font_path))
-            _FONT_NAME = font_name
-            _FONT_BOLD = font_name
-            break
-        except Exception:
-            continue
+# Try built-in CID font first (best CJK support)
+try:
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+except Exception:
+    # Fallback: try Windows TrueType fonts
+    try:
+        pdfmetrics.registerFont(TTFont("SimSun", "C:/Windows/Fonts/simsun.ttc", 0))
+        _FONT_NAME = "SimSun"
+        _FONT_BOLD = "SimSun"
+    except Exception:
+        pass
 
 
 class PDFReportGenerator:
@@ -54,61 +50,145 @@ class PDFReportGenerator:
         self.video_name = Path(video_path).name
         self.output_path = output_path
         self.data = analysis_data
+        self.output_dir = Path(self.output_path).parent
+        self._create_output_dirs()
         self.styles = getSampleStyleSheet()
 
-        # Set CJK font BEFORE custom styles inherit
-        self.styles["Normal"].fontName = _FONT_NAME
-        self.styles["Title"].fontName = _FONT_NAME
-        self.styles["Heading1"].fontName = _FONT_NAME
-        self.styles["Heading2"].fontName = _FONT_NAME
+
 
         self._setup_styles()
 
     def _setup_styles(self):
         """设置自定义样式"""
         self.styles.add(ParagraphStyle(
-            "CoverTitle", parent=self.styles["Title"],
+            "CoverTitle", fontName=_FONT_NAME, parent=self.styles["Title"],
             fontSize=28, leading=36, textColor=colors.HexColor("#1a3a5c"),
             spaceAfter=20, alignment=TA_CENTER
         ))
         self.styles.add(ParagraphStyle(
-            "CoverSubtitle", parent=self.styles["Normal"],
+            "CoverSubtitle", fontName=_FONT_NAME, parent=self.styles["Normal"],
             fontSize=14, leading=20, textColor=colors.HexColor("#4a6a8c"),
             spaceAfter=10, alignment=TA_CENTER
         ))
         self.styles.add(ParagraphStyle(
-            "ChapterTitle", parent=self.styles["Heading1"],
+            "ChapterTitle", fontName=_FONT_NAME, parent=self.styles["Heading1"],
             fontSize=18, leading=24, textColor=colors.HexColor("#1a3a5c"),
             spaceBefore=20, spaceAfter=12,
             borderWidth=0, borderPadding=0,
         ))
         self.styles.add(ParagraphStyle(
-            "SectionTitle", parent=self.styles["Heading2"],
+            "SectionTitle", fontName=_FONT_NAME, parent=self.styles["Heading2"],
             fontSize=14, leading=18, textColor=colors.HexColor("#2a5a8c"),
             spaceBefore=12, spaceAfter=8,
         ))
         self.styles.add(ParagraphStyle(
-            "BodyCN", parent=self.styles["Normal"],
+            "BodyCN", fontName=_FONT_NAME, parent=self.styles["Normal"],
             fontSize=10, leading=16, spaceAfter=6,
             alignment=TA_JUSTIFY,
         ))
         self.styles.add(ParagraphStyle(
-            "RiskHigh", parent=self.styles["Normal"],
+            "RiskHigh", fontName=_FONT_NAME, parent=self.styles["Normal"],
             fontSize=10, leading=16, textColor=colors.red,
         ))
         self.styles.add(ParagraphStyle(
-            "RiskLow", parent=self.styles["Normal"],
+            "RiskLow", fontName=_FONT_NAME, parent=self.styles["Normal"],
             fontSize=10, leading=16, textColor=colors.HexColor("#2d8a2d"),
         ))
         self.styles.add(ParagraphStyle(
-            "Info", parent=self.styles["Normal"],
+            "Info", fontName=_FONT_NAME, parent=self.styles["Normal"],
             fontSize=9, leading=13, textColor=colors.HexColor("#666666"),
         ))
-        # Apply CJK font to base styles for Chinese text rendering
-        self.styles["Normal"].fontName = _FONT_NAME
-        self.styles["Title"].fontName = _FONT_NAME
-        self.styles["Heading1"].fontName = _FONT_NAME
-        self.styles["Heading2"].fontName = _FONT_NAME
+
+
+
+    def _make_score_bar(self, score: float, max_score: float = 100.0) -> Table:
+        """???????"""
+        ratio = max(0, min(score / max_score, 1.0))
+        bar_width = 14 * cm
+        bar_height = 0.6 * cm
+        if score >= 80:
+            bar_color = colors.HexColor("#2d8a2d")
+            bg_color = colors.HexColor("#a8e6a8")
+        elif score >= 60:
+            bar_color = colors.HexColor("#e8a830")
+            bg_color = colors.HexColor("#f5d99b")
+        else:
+            bar_color = colors.HexColor("#c0392b")
+            bg_color = colors.HexColor("#f5b7b1")
+        bar = Table(
+            [["", ""]],
+            colWidths=[bar_width * ratio, bar_width * (1 - ratio)],
+            rowHeights=[bar_height],
+        )
+        bar.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, 0), bar_color),
+            ("BACKGROUND", (1, 0), (1, 0), bg_color),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.5, colors.HexColor("#cccccc")),
+        ]))
+        return bar
+
+    def _make_module_summary_table(self, module_name: str, details: dict, score: float) -> Table:
+        """?????????"""
+        items = []
+        for k, v in list(details.items())[:8]:
+            label = str(k).replace("_", " ").title()
+            value = str(v)[:40] if v else "N/A"
+            items.append([label, value])
+        if items:
+            t = Table(items, colWidths=[5 * cm, 10 * cm])
+            t.setStyle(TableStyle([
+                ("FONTNAME", (0, 0), (-1, -1), _FONT_NAME),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#1a3a5c")),
+                ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e0e0e0")),
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f5f7fa")),
+            ]))
+            return t
+        return None
+
+    def _add_module_section(self, story, title: str, module_key: str, section_num: str):
+        """??????????? + ??? + ??? + ???"""
+        module = self.data.get("modules", {}).get(module_key, {})
+        score = module.get("score", 0) if isinstance(module, dict) else 100
+        details = module.get("details", {}) if isinstance(module, dict) else {}
+        anomalies = module.get("anomalies", []) if isinstance(module, dict) else []
+        risk_level = module.get("risk_level", "??") if isinstance(module, dict) else "??"
+
+        story.append(Paragraph(section_num + " " + title, self.styles["ChapterTitle"]))
+        story.append(Spacer(1, 0.2 * cm))
+
+        # Score bar
+        story.append(Paragraph(f"??: {score:.1f}/100  ????: {risk_level}", self.styles["BodyCN"]))
+        story.append(self._make_score_bar(score))
+        story.append(Spacer(1, 0.2 * cm))
+
+        # Data table
+        if details and isinstance(details, dict):
+            table = self._make_module_summary_table(title, details, score)
+            if table:
+                story.append(table)
+                story.append(Spacer(1, 0.2 * cm))
+
+        # Anomalies
+        if anomalies:
+            story.append(Paragraph("????:", self.styles["SectionTitle"]))
+            for a in anomalies:
+                desc = a.get("description", "")
+                sev = a.get("severity", "info")
+                style = self.styles["RiskHigh"] if sev in ("critical", "high") else self.styles["BodyCN"]
+                story.append(Paragraph(f"  - [{sev.upper()}] {desc}", style))
+
+        story.append(Spacer(1, 0.3 * cm))
+
+    def _create_output_dirs(self) -> None:
+        """?????????"""
+        dirs = ["reports", "images", "frames", "heatmap", "json", "logs", "temp"]
+        for d in dirs:
+            (self.output_dir / d).mkdir(parents=True, exist_ok=True)
 
     def generate(self) -> str:
         """生成完整的 PDF 报告"""
@@ -122,28 +202,31 @@ class PDFReportGenerator:
         story.append(PageBreak())
         self._build_toc(story)
         story.append(PageBreak())
-        self._build_video_info(story)
+        self._add_module_section(story, "一、视频基础信息", "VideoInfoAnalyzer", "")
         story.append(PageBreak())
-        self._build_hash_info(story)
+        self._add_module_section(story, "二、文件哈希校验", "IntegrityAnalyzer", "")
         story.append(PageBreak())
-        self._build_metadata_analysis(story)
+        self._add_module_section(story, "三、Metadata 元数据分析", "MetadataAnalyzer", "")
         story.append(PageBreak())
-        self._build_codec_analysis(story)
-        self._build_timeline_analysis(story)
+        self._add_module_section(story, "四、编码参数分析", "CodecAnalyzer", "")
+        self._add_module_section(story, "五、时间轴分析", "TimelineAnalyzer", "")
         story.append(PageBreak())
-        self._build_keyframe_analysis(story)
-        self._build_ela_analysis(story)
+        self._add_module_section(story, "六、关键帧分析", "KeyframeAnalyzer", "")
+        self._add_module_section(story, "七、ELA 误差分析", "ELAAnalyzer", "")
         story.append(PageBreak())
-        self._build_compression_analysis(story)
-        self._build_noise_analysis(story)
+        self._add_module_section(story, "八、压缩分析", "CompressionAnalyzer", "")
+        self._add_module_section(story, "九、噪声分析", "NoiseAnalyzer", "")
         story.append(PageBreak())
-        self._build_optical_flow_analysis(story)
-        self._build_tamper_analysis(story)
+        self._add_module_section(story, "十、光流分析", "OpticalFlowAnalyzer", "")
+        self._add_module_section(story, "十一、局部篡改分析", "TamperAnalyzer", "")
         story.append(PageBreak())
-        self._build_ai_analysis(story)
-        self._build_face_analysis(story)
+        self._add_module_section(story, "十二、AI 生成检测", "AIDetectionAnalyzer", "")
+        self._add_module_section(story, "十三、人脸一致性分析", "FaceAnalysisAnalyzer", "")
         story.append(PageBreak())
-        self._build_audio_analysis(story)
+        self._add_module_section(story, "十四、音频取证分析", "AudioAnalyzer", "")
+        story.append(PageBreak())
+        charts = self._generate_charts()
+        self.embed_charts_in_report(story, charts)
         story.append(PageBreak())
         self._build_risk_summary(story)
         story.append(PageBreak())
@@ -155,6 +238,161 @@ class PDFReportGenerator:
 
     def _add_chapter(self, story, elements: List):
         story.extend(elements)
+
+    def _generate_charts(self) -> dict:
+        """生成各类图表并保存为PNG"""
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import numpy as np
+        charts = {}
+        charts_dir = Path(self.output_dir / "images")
+        charts_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Module scores bar chart
+        module_scores = self.data.get("module_scores", {})
+        if module_scores:
+            names = []
+            scores = []
+            for k, v in sorted(module_scores.items()):
+                short = k.replace("Analyzer", "")
+                names.append(short)
+                scores.append(v.get("score", 0))
+            fig, ax = plt.subplots(figsize=(10, 5))
+            colors_list = ['#2d8a2d' if s >= 80 else '#e8a830' if s >= 60 else '#c0392b' for s in scores]
+            bars = ax.bar(names, scores, color=colors_list, edgecolor='white', linewidth=0.5)
+            ax.set_ylim(0, 105)
+            ax.set_ylabel('Score')
+            ax.set_title('Module Analysis Scores', fontsize=14, fontweight='bold')
+            ax.axhline(y=80, color='green', linestyle='--', alpha=0.5, label='Threshold (80)')
+            ax.legend()
+            for bar, score in zip(bars, scores):
+                ax.text(bar.get_x() + bar.get_width()/2., bar.get_height() + 1,
+                        f'{score:.0f}', ha='center', va='bottom', fontsize=8)
+            plt.xticks(rotation=45, ha='right', fontsize=8)
+            plt.tight_layout()
+            chart_path = str(charts_dir / "scores_bar.png")
+            plt.savefig(chart_path, dpi=150, bbox_inches='tight')
+            plt.close()
+            charts['scores_bar'] = chart_path
+
+        # 2. Risk distribution pie chart
+        if module_scores:
+            risk_counts = {'None': 0, 'Low': 0, 'Medium': 0, 'High': 0, 'Critical': 0}
+            for v in module_scores.values():
+                rl = v.get('risk_level', '')
+                if '无风险' in rl: risk_counts['None'] += 1
+                elif '低风险' in rl: risk_counts['Low'] += 1
+                elif '中风险' in rl: risk_counts['Medium'] += 1
+                elif '高风险' in rl: risk_counts['High'] += 1
+                else: risk_counts['Critical'] += 1
+            labels = [k for k, v in risk_counts.items() if v > 0]
+            sizes = [v for v in risk_counts.values() if v > 0]
+            if sizes:
+                fig, ax = plt.subplots(figsize=(6, 6))
+                pie_colors = ['#2d8a2d', '#e8a830', '#e67e22', '#c0392b', '#7b241c']
+                ax.pie(sizes, labels=labels, autopct='%1.1f%%', startangle=90,
+                       colors=pie_colors[:len(labels)], wedgeprops={'edgecolor': 'white'})
+                ax.set_title('Risk Level Distribution', fontsize=14, fontweight='bold')
+                plt.tight_layout()
+                chart_path = str(charts_dir / "risk_pie.png")
+                plt.savefig(chart_path, dpi=150, bbox_inches='tight')
+                plt.close()
+                charts['risk_pie'] = chart_path
+
+        # 3. Score trend line chart
+        if module_scores:
+            names_short = [k.replace('Analyzer', '') for k in module_scores.keys()]
+            scores_list = [v.get('score', 0) for v in module_scores.values()]
+            if len(scores_list) > 2:
+                fig, ax = plt.subplots(figsize=(10, 4))
+                x = range(len(scores_list))
+                ax.plot(x, scores_list, 'o-', color='#2a5a8c', linewidth=2, markersize=6)
+                ax.fill_between(x, scores_list, 80, alpha=0.1, color='green')
+                ax.axhline(y=80, color='red', linestyle='--', alpha=0.4, label='Warning Line')
+                ax.set_xticks(list(x))
+                ax.set_xticklabels(names_short, rotation=45, ha='right', fontsize=7)
+                ax.set_ylabel('Score')
+                ax.set_title('Score Trend Across Modules', fontsize=14, fontweight='bold')
+                ax.legend()
+                ax.set_ylim(0, 105)
+                plt.tight_layout()
+                chart_path = str(charts_dir / "scores_trend.png")
+                plt.savefig(chart_path, dpi=150, bbox_inches='tight')
+                plt.close()
+                charts['scores_trend'] = chart_path
+
+        return charts
+
+    def embed_charts_in_report(self, story, charts: dict):
+        """嵌入图表和视频帧到报告"""
+        # Score bar chart
+        if charts.get("scores_bar"):
+            story.append(Spacer(1, 0.5*cm))
+            story.append(Paragraph("各模块评分一览", self.styles["ChapterTitle"]))
+            img = Image(charts["scores_bar"], width=16*cm, height=8*cm)
+            story.append(img)
+            story.append(Spacer(1, 0.3*cm))
+
+        # Risk pie chart
+        if charts.get("risk_pie"):
+            story.append(Spacer(1, 0.5*cm))
+            story.append(Paragraph("风险等级分布", self.styles["SectionTitle"]))
+            img = Image(charts["risk_pie"], width=10*cm, height=10*cm)
+            story.append(img)
+            story.append(Spacer(1, 0.3*cm))
+
+        # Score trend
+        if charts.get("scores_trend"):
+            story.append(Spacer(1, 0.5*cm))
+            story.append(Paragraph("评分趋势图", self.styles["SectionTitle"]))
+            img = Image(charts["scores_trend"], width=16*cm, height=6*cm)
+            story.append(img)
+
+        # Video frames
+        frames_dir = self.output_dir / "frames"
+        if frames_dir.exists():
+            frame_files = sorted(frames_dir.glob("*.png"))
+            if frame_files:
+                story.append(Spacer(1, 0.5*cm))
+                story.append(Paragraph("视频关键帧截图", self.styles["ChapterTitle"]))
+                for ff in frame_files[:6]:
+                    try:
+                        img = Image(str(ff), width=8*cm, height=4.5*cm)
+                        story.append(img)
+                        story.append(Spacer(1, 0.2*cm))
+                    except Exception:
+                        pass
+
+        # Red stamp
+        stamp_path = Path(r"C:\Users\14710\Desktop\红章文件.png")
+        if stamp_path.exists():
+            try:
+                from PIL import Image as PILImage
+                pil_img = PILImage.open(str(stamp_path))
+                # Resize stamp to appropriate size
+                pil_img.thumbnail((120, 120), PILImage.LANCZOS)
+                stamp_out = self.output_dir / "temp" / "stamp_resized.png"
+                pil_img.save(str(stamp_out), "PNG")
+                story.append(Spacer(1, 1*cm))
+                self._add_stamp_to_report(story, str(stamp_out))
+            except Exception:
+                pass
+
+        story.append(Spacer(1, 1*cm))
+        story.append(PageBreak())
+
+    def _add_stamp_to_report(self, story, stamp_path: str):
+        """在报告中加勾章"""
+        stamp_img = Image(stamp_path, width=3*cm, height=3*cm)
+        from reportlab.platypus import Table as RTable
+        from reportlab.platypus import TableStyle as RTableStyle
+        stamp_table = RTable([[stamp_img]], colWidths=[12*cm], rowHeights=[3.5*cm])
+        stamp_table.setStyle(RTableStyle([
+            ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        story.append(stamp_table)
 
     def _build_cover(self, story):
         """封面"""
@@ -579,6 +817,42 @@ class PDFReportGenerator:
         ))
 
     def _build_conclusion(self, story):
+        """????"""
+        # Custom verdict from user
+        custom_verdict = self.data.get("custom_verdict", "")
+        custom_notes = self.data.get("custom_notes", "")
+        base_conclusion = self.data.get("conclusion", "")
+        
+        # If user selected a custom verdict, override the conclusion
+        if custom_verdict and custom_verdict != "请选择":
+            verdict_map = {
+                "已篡改": "经多模块全面分析，该视频存在明显篡改痕迹，不建议作为有效证据。",
+                "未篡改": "经多模块全面分析，该视频整体真实可信，未检测到明显篡改痕迹。",
+                "无法判断": "经多模块全面分析，当前数据无法明确判断该视频是否经过篡改。",
+                "需进一步分析": "经初步分析，该视频存在值得关注的异常，建议结合原始材料进一步分析。",
+            }
+            for verdict_key, conclusion_text in verdict_map.items():
+                if verdict_key in custom_verdict:
+                    base_conclusion = conclusion_text
+                    break
+            if custom_notes:
+                base_conclusion += " \u5907\u6ce8\uff1a" + custom_notes
+        if custom_verdict and custom_verdict != "???":
+            story.append(Paragraph("????", self.styles["ChapterTitle"]))
+            story.append(Spacer(1, 0.3 * cm))
+            verdict_style = ParagraphStyle(
+                "Verdict", fontName=_FONT_NAME, parent=self.styles["BodyCN"],
+                fontSize=14, leading=22, textColor=colors.HexColor("#1a3a5c"),
+                backColor=colors.HexColor("#e8f0fe"),
+                borderPadding=10,
+            )
+            story.append(Paragraph(f"<b>?????{custom_verdict}</b>", verdict_style))
+            if custom_notes:
+                story.append(Spacer(1, 0.2 * cm))
+                story.append(Paragraph(f"?????{custom_notes}", self.styles["BodyCN"]))
+            story.append(Spacer(1, 0.5 * cm))
+        
+
         """鉴定结论"""
         story.append(Paragraph("十六、鉴定结论", self.styles["ChapterTitle"]))
         conclusion = self.data.get("conclusion", "")
